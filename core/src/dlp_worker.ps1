@@ -1,4 +1,6 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 [Console]::InputEncoding  = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $script:Writer = $null
@@ -97,6 +99,35 @@ function Get-SlideText([string]$path) {
     ($parts -join "`n")
   } finally { try { $pres.Close() } catch {} }
 }
+function Save-ImageAsPng([string]$path, [string]$destination) {
+  $stage = 'writer'
+  try {
+    $app = Get-Writer
+    $stage = 'add-document'
+    $doc = $app.Documents.Add()
+    try {
+      $stage = 'add-picture'
+      # WPS 的 AddPicture 不接受带空格的路径，优先换成 8.3 短路径。
+      $source = $path
+      try { $source = (New-Object -ComObject Scripting.FileSystemObject).GetFile($path).ShortPath } catch {}
+      $shape = $doc.InlineShapes.AddPicture($source, $false, $true)
+      $stage = 'copy'
+      $shape.Select()
+      $app.Selection.Copy()
+      $image = $null
+      for ($try = 0; $try -lt 20; $try++) {
+        Start-Sleep -Milliseconds 150
+        $image = [System.Windows.Forms.Clipboard]::GetImage()
+        if ($null -ne $image) { break }
+      }
+      if ($null -eq $image) { throw 'WPS 未把图片放入剪贴板' }
+      $stage = 'save'
+      try { $image.Save($destination, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $image.Dispose() }
+    } finally { try { $doc.Close(0) } catch {} }
+  } catch {
+    throw ("WPS 图片导出失败[" + $stage + "]：" + $_.Exception.Message)
+  }
+}
 function Extract([string]$path) {
   $ext = [IO.Path]::GetExtension($path).ToLowerInvariant()
   switch ($ext) {
@@ -116,8 +147,13 @@ try {
     try {
       $req = $line | ConvertFrom-Json
       if ($req.cmd -eq 'quit') { [Console]::Out.WriteLine('{"ok":true}'); [Console]::Out.Flush(); break }
-      $text = Extract ([string]$req.path)
-      $out = @{ ok = $true; text = [string]$text } | ConvertTo-Json -Compress -Depth 4
+      if ($req.cmd -eq 'image') {
+        Save-ImageAsPng ([string]$req.path) ([string]$req.dest)
+        $out = @{ ok = $true } | ConvertTo-Json -Compress
+      } else {
+        $text = Extract ([string]$req.path)
+        $out = @{ ok = $true; text = [string]$text } | ConvertTo-Json -Compress -Depth 4
+      }
     } catch {
       $msg = [string]$_.Exception.Message
       $out = @{ ok = $false; error = $msg } | ConvertTo-Json -Compress

@@ -545,10 +545,12 @@ pub fn source_figures(
             if !seen_paths.insert(key.clone()) {
                 continue;
             }
-            let bytes = fs::metadata(&path)
+            let plain = crate::dlp::plain_image(&path).ok().flatten();
+            let display = plain.as_deref().unwrap_or(&path);
+            let bytes = fs::metadata(display)
                 .ok()
                 .filter(|meta| meta.is_file() && meta.len() > 0 && meta.len() <= MAX_FIGURE_BYTES)
-                .and_then(|_| fs::read(&path).ok());
+                .and_then(|_| fs::read(display).ok());
             if converted {
                 if let Some(bytes) = bytes.as_deref() {
                     if !plausible_size(bytes) {
@@ -575,7 +577,7 @@ pub fn source_figures(
                     .map(|value| value.to_string_lossy().into_owned())
                     .unwrap_or_default()
             };
-            figures.push(FigureRef { id, path: key, caption, page });
+            figures.push(FigureRef { id, path: display.to_string_lossy().into_owned(), caption, page });
             if figures.len() >= MAX_PER_CANDIDATE {
                 return figures;
             }

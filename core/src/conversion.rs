@@ -419,6 +419,9 @@ fn convert_mode(
     if fs::metadata(source)?.len() > settings.runtime.conversion_input_mib as u64 * 1024 * 1024 {
         return Err(Failure::new(FailureKind::Memory, "文档超过配置的转换输入大小限制").into());
     }
+    // DLP 加密图片先由 WPS 桥接导出明文缓存，后续按普通图片读取。
+    let bridged_image = crate::dlp::plain_image(source)?;
+    let source = bridged_image.as_deref().unwrap_or(source);
     match crate::dlp::route(source, output) {
         Ok(true) => return Ok(()),
         Ok(false) => {}

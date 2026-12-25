@@ -30,13 +30,14 @@ fn forced() -> bool {
     matches!(std::env::var("SAG_DLP_FORCE").ok().as_deref(), Some("1"))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Format {
     Zip,
     Ole,
     Pdf,
     Rtf,
     Text,
+    Image,
 }
 
 fn format_of(path: &Path) -> Option<Format> {
@@ -47,11 +48,23 @@ fn format_of(path: &Path) -> Option<Format> {
         "rtf" => Format::Rtf,
         "pdf" => Format::Pdf,
         "txt" | "md" | "markdown" | "csv" | "tsv" | "json" | "log" | "xml" | "html" | "htm" => Format::Text,
+        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "tif" | "tiff" => Format::Image,
         _ => return None,
     })
 }
 
 /// 用文件头判断是否被 DLP 包装：结构不符或文本混入控制字节即视为密文。
+fn image_magic(head: &[u8]) -> bool {
+    head.starts_with(&[0xFF, 0xD8, 0xFF])
+        || head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+        || head.starts_with(b"GIF87a")
+        || head.starts_with(b"GIF89a")
+        || head.starts_with(b"BM")
+        || (head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP")
+        || head.starts_with(&[0x49, 0x49, 0x2A, 0x00])
+        || head.starts_with(&[0x4D, 0x4D, 0x00, 0x2A])
+}
+
 pub fn sniff_bytes(path: &Path, head: &[u8]) -> Sniff {
     if head.is_empty() {
         return Sniff::Plain;
@@ -78,6 +91,9 @@ pub fn sniff_bytes(path: &Path, head: &[u8]) -> Sniff {
         Format::Rtf => {
             if head.starts_with(b"{\\rtf") { Sniff::Plain } else { Sniff::Encrypted }
         }
+        Format::Image => {
+            if image_magic(head) { Sniff::Plain } else { Sniff::Encrypted }
+        }
         Format::Text => {
             if head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF]) {
                 return Sniff::Plain;
@@ -100,14 +116,14 @@ pub fn sniff(path: &Path) -> Sniff {
 }
 
 pub fn should_bridge(path: &Path) -> bool {
-    if !cfg!(windows) || !enabled() {
+    if !cfg!(windows) || !enabled() || matches!(format_of(path), Some(Format::Image)) {
         return false;
     }
     forced() || sniff(path) == Sniff::Encrypted
 }
 
 pub fn should_bridge_bytes(path: &Path, bytes: &[u8]) -> bool {
-    if !cfg!(windows) || !enabled() {
+    if !cfg!(windows) || !enabled() || matches!(format_of(path), Some(Format::Image)) {
         return false;
     }
     forced() || sniff_bytes(path, &bytes[..bytes.len().min(WINDOW)]) == Sniff::Encrypted
@@ -199,6 +215,31 @@ mod imp {
                 Ok(value["text"].as_str().unwrap_or_default().to_owned())
             } else {
                 bail!("{}", value["error"].as_str().unwrap_or("WPS 提取失败"))
+            }
+        }
+
+        pub fn request_image(&mut self, path: &Path, destination: &Path) -> Result<()> {
+            let line = serde_json::json!({
+                "cmd": "image",
+                "path": path.to_string_lossy(),
+                "dest": destination.to_string_lossy(),
+            })
+            .to_string();
+            self.stdin.write_all(line.as_bytes())?;
+            self.stdin.write_all(b"\n")?;
+            self.stdin.flush()?;
+            let reply = match self.lines.recv_timeout(REQUEST_TIMEOUT) {
+                Ok(Some(reply)) => reply,
+                Ok(None) => bail!("WPS 桥接进程已退出"),
+                Err(RecvTimeoutError::Timeout) => bail!("WPS 桥接超时"),
+                Err(RecvTimeoutError::Disconnected) => bail!("WPS 桥接进程已退出"),
+            };
+            let value: serde_json::Value =
+                serde_json::from_str(&reply).context("桥接回复不是 JSON")?;
+            if value["ok"].as_bool() == Some(true) {
+                Ok(())
+            } else {
+                bail!("{}", value["error"].as_str().unwrap_or("WPS 图片导出失败"))
             }
         }
 
@@ -484,6 +525,70 @@ mod imp {
         )
     }
 
+    fn image_cache_path(path: &Path) -> Result<PathBuf> {
+        use sha2::{Digest, Sha256};
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let directory = base.join("com.sag.desktop").join("dlp-image-cache");
+        std::fs::create_dir_all(&directory)?;
+        let key = format!(
+            "{}:{}",
+            path.to_string_lossy(),
+            fingerprint(path).unwrap_or_default()
+        );
+        let digest = format!("{:x}", Sha256::digest(key.as_bytes()));
+        Ok(directory.join(format!("{digest}.png")))
+    }
+
+    /// DLP 加密图片：让 WPS 打开并导出成明文 PNG 缓存，后续直接按普通图片读取。
+    pub(super) fn plain_image(path: &Path) -> Result<Option<PathBuf>> {
+        if !enabled() && !forced() {
+            return Ok(None);
+        }
+        if !matches!(format_of(path), Some(Format::Image))
+            || (!forced() && sniff(path) != Sniff::Encrypted)
+        {
+            return Ok(None);
+        }
+        // shortcut: 缓存按源文件路径+大小+mtime 命名，旧条目不会自动清理；需要时清空 dlp-image-cache 目录。
+        let destination = image_cache_path(path)?;
+        let cached = std::fs::read(&destination)
+            .is_ok_and(|bytes| bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        if cached {
+            return Ok(Some(destination));
+        }
+        let mut guard = slot().lock().map_err(|_| anyhow!("DLP 桥接锁失效"))?;
+        if guard.is_none() {
+            *guard = Some(Worker::spawn()?);
+        }
+        let worker = guard.as_mut().unwrap();
+        worker.last_used = Instant::now();
+        let verify = |result: Result<()>| -> Result<()> {
+            result?;
+            let bytes = std::fs::read(&destination)?;
+            if !bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+                bail!("WPS 导出的图片不是 PNG");
+            }
+            Ok(())
+        };
+        match verify(worker.request_image(path, &destination)) {
+            Ok(()) => Ok(Some(destination)),
+            Err(first) => {
+                let _ = std::fs::remove_file(&destination);
+                if let Some(mut dead) = guard.take() {
+                    dead.kill();
+                }
+                let mut fresh = Worker::spawn().context("重启 WPS 桥接失败")?;
+                fresh.last_used = Instant::now();
+                let second = verify(fresh.request_image(path, &destination));
+                *guard = Some(fresh);
+                second.map_err(|second| anyhow!("{first:#}; 重试: {second:#}"))?;
+                Ok(Some(destination))
+            }
+        }
+    }
+
     pub fn extract(path: &Path) -> Result<String> {
         let mut guard = slot().lock().map_err(|_| anyhow!("DLP 桥接锁失效"))?;
         if guard.is_none() {
@@ -511,6 +616,16 @@ mod imp {
 }
 
 #[cfg(windows)]
+pub fn plain_image(path: &Path) -> Result<Option<std::path::PathBuf>> {
+    imp::plain_image(path)
+}
+
+#[cfg(not(windows))]
+pub fn plain_image(_path: &Path) -> Result<Option<std::path::PathBuf>> {
+    Ok(None)
+}
+
+#[cfg(windows)]
 pub fn extract(path: &Path) -> Result<String> {
     let is_pdf = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
     if is_pdf {
@@ -534,6 +649,18 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
         path
+    }
+
+    #[test]
+    fn sniff_plain_and_encrypted_images() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(sniff(&sample(dir.path(), "a.jpg", &[0xFF, 0xD8, 0xFF, 0xE0])), Sniff::Plain);
+        assert_eq!(sniff(&sample(dir.path(), "b.jpg", b"ENCRYPTED IMAGE")), Sniff::Encrypted);
+        assert_eq!(
+            sniff(&sample(dir.path(), "c.png", &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])),
+            Sniff::Plain
+        );
+        assert!(!should_bridge(&sample(dir.path(), "d.jpg", b"ENCRYPTED IMAGE")));
     }
 
     #[test]
