@@ -499,6 +499,23 @@ fn is_official_update_repository(value: &str) -> bool {
     })
 }
 
+fn points_to_upstream_update(config: &UpdateSettings) -> bool {
+    match config.source {
+        UpdateSource::Website => {
+            let url = config.website_url.trim();
+            url.is_empty() || url.contains("zleap.com/update")
+        }
+        UpdateSource::Github => reqwest::Url::parse(config.github_url.trim()).is_ok_and(|url| {
+            url.scheme() == "https" && url.host_str() == Some("github.com")
+                && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+                && url.path().trim_matches('/').split_once('/').is_some_and(|(owner, repo)| {
+                    owner.eq_ignore_ascii_case("Zleap-AI")
+                        && repo.strip_suffix(".git").unwrap_or(repo).eq_ignore_ascii_case("SAG-Wiki")
+                })
+        }),
+    }
+}
+
 fn follows_official_update_language(config: &UpdateSettings) -> bool {
     config.follow_language && config.website_url == OFFICIAL_UPDATE_MANIFEST
         && is_official_update_repository(&config.github_url)
@@ -715,6 +732,17 @@ impl Store {
             saved = serde_json::to_string(&preferences)?;
             transaction.execute("UPDATE preferences SET value=? WHERE id=1", [&saved])
                 .context("无法保存更新源迁移结果")?;
+        }
+        // Fork builds: 指向官方上游渠道的旧更新设置改到本 fork，用户自定义的更新源保持不变。
+        // 幂等：改写后配置不再命中上游地址，后续打开不会重复写入。
+        if let Some(config) = preferences.get_mut("updates") {
+            let previous: UpdateSettings = serde_json::from_value(config.clone())?;
+            if points_to_upstream_update(&previous) {
+                *config = serde_json::to_value(UpdateSettings::default())?;
+                saved = serde_json::to_string(&preferences)?;
+                transaction.execute("UPDATE preferences SET value=? WHERE id=1", [&saved])
+                    .context("无法保存 fork 更新源迁移结果")?;
+            }
         }
         let previous: Settings = serde_json::from_str(&saved)?;
         transaction.commit()?;
@@ -5506,6 +5534,36 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
     }
 
     #[test]
+    fn fork_update_migration_redirects_upstream_settings_only() {
+        use serde_json::json;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.sqlite");
+        let store = Store::open(&path).unwrap();
+        let legacy = json!({
+            "language": "en",
+            "update_source_migrated": true,
+            "updates": {"source": "website", "github_url": "https://github.com/Zleap-AI/SAG-Wiki", "website_url": "https://zleap.com/update/latest-v2.json", "follow_language": false}
+        });
+        store.connection().execute("UPDATE preferences SET value=? WHERE id=1", [legacy.to_string()]).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        let updates = store.settings().unwrap().updates;
+        assert!(matches!(updates.source, UpdateSource::Github | UpdateSource::Website));
+        assert_eq!(updates.github_url, OFFICIAL_UPDATE_GITHUB);
+        assert_eq!(updates.website_url, OFFICIAL_UPDATE_MANIFEST);
+        assert!(updates.follow_language);
+
+        let configured = json!({
+            "update_source_migrated": true,
+            "updates": {"source": "github", "github_url": "https://github.com/customer/wiki", "website_url": "https://example.com/x.json", "follow_language": false}
+        });
+        store.connection().execute("UPDATE preferences SET value=? WHERE id=1", [configured.to_string()]).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.settings().unwrap().updates.github_url, "https://github.com/customer/wiki");
+    }
+
+    #[test]
     fn update_source_migration_preserves_legacy_configuration_and_runs_once() {
         use serde_json::json;
         let official = OFFICIAL_UPDATE_GITHUB;
@@ -5542,7 +5600,7 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
                 assert!(settings.updates.follow_language);
                 assert!(matches!(settings.updates.source, UpdateSource::Website));
                 assert_eq!(settings.updates.website_url, OFFICIAL_UPDATE_MANIFEST);
-                assert_eq!(settings.updates.github_url, previous.as_ref().and_then(|value| value["github_url"].as_str()).unwrap_or(official));
+                assert_eq!(settings.updates.github_url, previous.as_ref().and_then(|value| value["github_url"].as_str()).filter(|url| !url.to_ascii_lowercase().replace(".git", "").trim_end_matches('/').ends_with("github.com/zleap-ai/sag-wiki")).unwrap_or(official));
             } else {
                 assert_eq!(raw["updates"], previous.unwrap());
                 assert!(!settings.updates.follow_language);
