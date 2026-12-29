@@ -1,0 +1,37 @@
+#!/bin/sh
+# 推送锁：只允许推送到自己的 fork（Yourstandby/SAG-Wiki）的 dev 分支，且只允许快进。
+# 规则来自 AGENTS.md：main 是上游只读镜像，禁止提交；upstream / up-proxy 禁止推送。
+remote="$1"
+url="$2"
+case "$url" in
+  https://github.com/Yourstandby/SAG-Wiki.git|https://github.com/Yourstandby/SAG-Wiki|git@github.com:Yourstandby/SAG-Wiki.git|git@github.com:Yourstandby/SAG-Wiki|https://gh-proxy.com/https://github.com/Yourstandby/SAG-Wiki.git)
+    ;;
+  *)
+    echo "BLOCKED push: 远程 $remote ($url) 不是允许的 fork（Yourstandby/SAG-Wiki）。" >&2
+    exit 1;;
+esac
+if [ -f .git/upstream-sync.json ]; then
+  echo "BLOCKED push: 存在 .git/upstream-sync.json，先按 AGENTS.md 完成 rebase 并删除该标记。" >&2
+  exit 1
+fi
+status=0
+while IFS=' ' read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "$local_ref" ] && continue
+  if [ "$remote_ref" != refs/heads/dev ]; then
+    echo "BLOCKED push: 只允许推送 refs/heads/dev，拒绝 $remote_ref。" >&2
+    status=1; continue
+  fi
+  case "$local_sha" in
+    *[!0]*) ;;
+    *) echo "BLOCKED push: 禁止删除远端分支 $remote_ref。" >&2; status=1; continue;;
+  esac
+  case "$remote_sha" in
+    *[!0]*) ;;
+    *) continue;;
+  esac
+  if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "BLOCKED push: 禁止强推（非快进）到 $remote_ref。" >&2
+    status=1
+  fi
+done
+exit $status

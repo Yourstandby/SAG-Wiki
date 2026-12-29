@@ -1,2 +1,5 @@
 # Preserve the published legacy update manifest byte for byte on Windows.
 config/updates/legacy-latest.json -text
+
+# 钩子脚本保持 LF，保证 Windows 下可执行
+.githooks/* text eol=lf

@@ -57,3 +57,6 @@ dist-bench/
 dist-portable/
 
 /target/
+
+# 本地 loop 指标残存，不提交
+/results.tsv
