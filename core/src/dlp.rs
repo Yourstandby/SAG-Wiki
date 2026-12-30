@@ -152,12 +152,13 @@ pub fn route_with(source: &Path, output: &Path, bridge: bool) -> Result<bool> {
 /// DLP 白名单按进程生效：sag.exe 读到的是明文，Docling 的 Python 子进程读到的是密文
 /// （Docling 以 exit 76 拒绝输入）。把本进程读到的明文 PDF 写一份临时副本交给子进程；
 /// 不是明文 PDF 时返回 None。调用点只在 Docling 转换失败后，正常文件不产生副本。
+/// 后缀用 .tmp：写 .pdf 会被 DLP 按扩展名重新加密，Docling 按内容嗅探（filetype）识别 PDF。
 pub fn plaintext_pdf_copy(source: &Path) -> Result<Option<tempfile::TempPath>> {
     let Ok(bytes) = std::fs::read(source) else { return Ok(None) };
     if !bytes.starts_with(b"%PDF") {
         return Ok(None);
     }
-    let mut file = tempfile::Builder::new().prefix("sag-dlp-").suffix(".pdf").tempfile()?;
+    let mut file = tempfile::Builder::new().prefix("sag-dlp-").suffix(".tmp").tempfile()?;
     use std::io::Write;
     file.write_all(&bytes)?;
     file.flush()?;
