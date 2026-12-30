@@ -1464,7 +1464,7 @@ impl Docling {
             }
             Ok(content)
         };
-        let convert = |backend: Option<&str>, with_figures: bool| -> Result<String> {
+        let convert = |input: &Path, backend: Option<&str>, with_figures: bool| -> Result<String> {
             if with_figures {
                 // A retry must not mix pictures from two attempts.
                 let _ = fs::remove_dir_all(&figures_dir);
@@ -1491,7 +1491,7 @@ impl Docling {
             if let Ok(runtime) = crate::docling_component::active_for(&component_home, profile) {
                 command = self.runtime_command(&runtime, &runner);
                 command
-                    .arg(source)
+                    .arg(input)
                     .arg("--artifacts-path")
                     .arg(&runtime.models)
                     .arg("--output-file")
@@ -1509,7 +1509,7 @@ impl Docling {
                     command = self.command(python);
                     command
                         .arg(&runner)
-                        .arg(source)
+                        .arg(input)
                         .arg("--artifacts-path")
                         .arg(self.home.join("models"))
                         .arg("--output-file")
@@ -1525,7 +1525,7 @@ impl Docling {
                     // installs always use the verified component Python runner.
                     command = self.command(self.binary("docling"));
                     command
-                        .arg(source)
+                        .arg(input)
                         .args([
                             "--to",
                             "md",
@@ -1559,7 +1559,7 @@ impl Docling {
         if let Some(reason) = &handoff {
             eprintln!("{}：交给 Docling 组件转换（{reason}）", source.display());
         }
-        let mut first = convert(None, used_figures);
+        let mut first = convert(source, None, used_figures);
         if used_figures
             && first.as_ref().err().is_some_and(|error| {
                 error
@@ -1578,7 +1578,7 @@ impl Docling {
             if temporary.exists() {
                 fs::remove_file(&temporary)?;
             }
-            first = convert(None, false);
+            first = convert(source, None, false);
         }
         let content = match first {
             Ok(content) => content,
@@ -1589,11 +1589,34 @@ impl Docling {
                 if temporary.exists() {
                     fs::remove_file(&temporary)?;
                 }
-                convert(Some("pypdfium2"), used_figures).map_err(|second| {
-                    let message =
-                        format!("PDF 默认引擎转换失败：{first}\n备用 PDF 引擎转换失败：{second}");
-                    second.context(message)
-                })?
+                match convert(source, Some("pypdfium2"), used_figures) {
+                    Ok(content) => content,
+                    Err(second) => {
+                        // DLP 白名单按进程生效：sag.exe 能读到明文，Docling 的 Python
+                        // 子进程读到的是密文（exit 76）。把本进程读到的明文 PDF 交给
+                        // 子进程再试一次。
+                        let Some(copy) = crate::dlp::plaintext_pdf_copy(source)? else {
+                            let message = format!("PDF 默认引擎转换失败：{first}\n备用 PDF 引擎转换失败：{second}");
+                            return Err(second.context(message));
+                        };
+                        if temporary.exists() {
+                            fs::remove_file(&temporary)?;
+                        }
+                        let retried = match convert(&copy, None, used_figures) {
+                            Ok(content) => Ok(content),
+                            Err(_) => {
+                                if temporary.exists() {
+                                    let _ = fs::remove_file(&temporary);
+                                }
+                                convert(&copy, Some("pypdfium2"), used_figures)
+                            }
+                        };
+                        retried.map_err(|third| {
+                            let message = format!("PDF 默认引擎转换失败：{first}\n备用 PDF 引擎转换失败：{second}\nDLP 明文副本转换失败：{third}");
+                            third.context(message)
+                        })?
+                    }
+                }
             }
             Err(error) => return Err(error),
         };
