@@ -324,7 +324,7 @@ async fn jev_auth_mode_cannot_disable_answer_provider_key_protection() {
         "url":"http://127.0.0.1:1/v1", "model":"local-model", "auth_mode":"none"
     })).unwrap();
     let result = client.call(Operation::SaveSettings { mineru_key:String::new(),
-        settings: settings.clone(), answer_key: String::new(), jev_key: String::new(), mcp_credentials: None,
+        settings: settings.clone(), answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None,
     }, Duration::from_secs(5)).await;
     assert!(result.is_err(), "Jev-only auth mode was accepted for the answer model");
     let result = client.call(Operation::TestModel {
@@ -345,7 +345,7 @@ async fn answer_model_catalog_uses_the_configured_provider_and_protects_its_save
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     settings.answer.url = format!("{origin}/proxy/v1/chat/completions");
     call(&client, Operation::SaveSettings {
-        settings: settings.clone(), answer_key: "fixture-saved-key".into(), jev_key: String::new(),
+        settings: settings.clone(), answer_key: "fixture-saved-key".into(), vision_key:String::new(), jev_key: String::new(),
         mineru_key: String::new(), mcp_credentials: None,
     }).await;
     let fixture = tokio::spawn(async move {
@@ -410,7 +410,7 @@ async fn model_proxy_routes_draft_and_saved_connections_for_both_model_kinds() {
     assert!(before_save.model_proxy.url.is_empty());
     settings.model_proxy = model_proxy;
     call(&client, Operation::SaveSettings {
-        settings: settings.clone(), answer_key: "fixture-key".into(), jev_key: "fixture-key".into(), mineru_key: String::new(), mcp_credentials: None,
+        settings: settings.clone(), answer_key: "fixture-key".into(), vision_key:String::new(), jev_key: "fixture-key".into(), mineru_key: String::new(), mcp_credentials: None,
     }).await;
     assert!(matches!(call(&client, Operation::TestModel {
         kind: "jev".into(), config: settings.jev, key: String::new(), model_proxy: None,
@@ -427,7 +427,7 @@ async fn remote_mcp_connection_test_uses_the_saved_proxy() {
     settings.model_proxy.mode = crate::types::ProxyMode::Custom;
     settings.model_proxy.url = format!("http://{}", listener.local_addr().unwrap());
     call(&client, Operation::SaveSettings {
-        settings, answer_key: String::new(), jev_key: String::new(), mineru_key: String::new(), mcp_credentials: None,
+        settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mineru_key: String::new(), mcp_credentials: None,
     }).await;
     let fixture = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
@@ -455,7 +455,7 @@ async fn invalid_local_jev_settings_do_not_remove_the_saved_key() {
     settings.jev.auth_mode = ModelAuthMode::None;
     settings.retrieval.candidate_k = 0;
     let result = client.call(Operation::SaveSettings { mineru_key:String::new(),
-        settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None,
+        settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None,
     }, Duration::from_secs(5)).await;
     assert!(result.is_err());
     assert_eq!(crate::models::secret(&dir.path().join("data"), "jev").unwrap(), "previous-jev-key");
@@ -887,7 +887,7 @@ async fn configure(client: &Client, url: String, mcp: bool) {
         Operation::SaveSettings { mineru_key:String::new(),
             settings,
             answer_key: "test-key".into(),
-            jev_key: String::new(),
+            vision_key:String::new(), jev_key: String::new(),
             mcp_credentials: None,
         },
     )
@@ -1072,7 +1072,7 @@ async fn search_summary_streams_without_history_and_respects_limit_disable_and_c
     assert!(settings.search_summary_model.is_empty());
     settings.answer.models.push("summary-test".into());
     settings.search_summary_model = "summary-test".into();
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     let notes = dir.path().join("notes");
     std::fs::create_dir(&notes).unwrap();
     for index in 0..6 {
@@ -1130,7 +1130,7 @@ async fn search_summary_streams_without_history_and_respects_limit_disable_and_c
     assert_eq!(settings.answer.model, "test");
     assert_eq!(settings.search_summary_model, "summary-test");
     settings.search_summary_enabled = false;
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     assert!(client.call(request("disabled", 5), Duration::from_secs(5)).await.err().unwrap().to_string().contains("已关闭"));
     assert_eq!(arrived.load(Ordering::SeqCst), 2);
     let Output::Settings(settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
@@ -1249,7 +1249,7 @@ async fn nested_folder_settings_reindex_only_the_selected_subdirectory_over_rpc(
     let (dir, client, server) = start().await;
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     settings.watch = false;
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     let folder = dir.path().join("project");
     std::fs::create_dir_all(folder.join("papers")).unwrap();
     std::fs::create_dir_all(folder.join("sibling")).unwrap();
@@ -1295,9 +1295,9 @@ async fn conversion_profile_settings_validate_changed_formats_without_blocking_o
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     settings.convert_other_formats = true;
     settings.conversion_formats = Some(vec!["pdf".into()]);
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings: settings.clone(), answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings: settings.clone(), answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     settings.conversion_formats = Some(vec!["mp3".into()]);
-    let rejected = client.call(Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }, Duration::from_secs(5)).await;
+    let rejected = client.call(Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }, Duration::from_secs(5)).await;
     assert!(rejected.is_err(), "a document runtime must not authorize a new media selection");
     let message = rejected.err().unwrap().to_string();
     assert!(message.contains("音视频") || message.contains("媒体") || message.contains("media"), "{message}");
@@ -1306,12 +1306,12 @@ async fn conversion_profile_settings_validate_changed_formats_without_blocking_o
     // An unavailable component must not prevent saving unrelated model choices.
     std::fs::remove_dir_all(&home).unwrap();
     settings.answer.reasoning_effort = Some(ReasoningEffort::High);
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     assert_eq!(settings.answer.reasoning_effort, Some(ReasoningEffort::High));
     settings.convert_other_formats = false;
     settings.conversion_formats = Some(vec!["mp3".into()]);
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     assert!(!home.exists(), "saving settings must never download a component");
     stop(&client, server).await;
 }
@@ -1374,7 +1374,7 @@ async fn inherited_legacy_conversion_options_report_missing_media_during_scan_wi
     drop(store);
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     settings.answer.reasoning_effort = Some(ReasoningEffort::High);
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     let folder = dir.path().join("legacy-media");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("note.md"), "nativeevidence").unwrap();
@@ -1405,7 +1405,7 @@ async fn changing_only_conversion_formats_rescans_cached_selected_sources() {
     settings.conversion_storage = sag_protocol::types::ConversionStorage::Library;
     settings.conversion_formats = Some(vec![]);
     settings.watch = false;
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings: settings.clone(), answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings: settings.clone(), answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     let folder = dir.path().join("selected-cache");
     std::fs::create_dir(&folder).unwrap();
     let source = folder.join("cached.pages");
@@ -1424,7 +1424,7 @@ async fn changing_only_conversion_formats_rescans_cached_selected_sources() {
     }).await.unwrap();
     assert!(matches!(call(&client, Operation::ListFiles).await, Output::Files(files) if files.is_empty()));
     settings.conversion_formats = Some(vec!["pages".into()]);
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if matches!(call(&client, Operation::ListFiles).await, Output::Files(files) if files.len() == 1 && files[0].path.ends_with("cached.pages.md")) { break; }
@@ -1444,7 +1444,7 @@ async fn uninstall_docling_over_rpc_updates_status_and_default() {
     std::fs::write(home.join("ready"), "2.140.0").unwrap();
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     settings.convert_other_formats = true;
-    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     let Output::Docling(before) = call(&client, Operation::DoclingStatus).await else { panic!("docling") };
     assert!(before.installed);
     let Output::Docling(after) = call(&client, Operation::UninstallDocling).await else { panic!("docling") };
@@ -1628,40 +1628,40 @@ async fn mineru_settings_keep_provider_secrets_separate_and_validate_before_savi
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     assert!(!settings.mineru.enabled);
     settings.mineru.enabled = false;
-    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:"302-test-secret".into(),mcp_credentials:None }).await;
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),vision_key:String::new(), jev_key:String::new(),mineru_key:"302-test-secret".into(),mcp_credentials:None }).await;
     let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
     assert!(saved.mineru.has_key);
     assert!(saved.mineru.enabled);
     assert!(!serde_json::to_string(&saved).unwrap().contains("302-test-secret"));
     settings.mineru.base_url = "https://mineru.example.com/proxy".into();
-    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None }).await;
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),vision_key:String::new(), jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None }).await;
     let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
     assert_eq!(saved.mineru.base_url(), "https://mineru.example.com/proxy");
     assert!(saved.mineru.has_key && saved.mineru.enabled);
     assert_ne!(saved.mineru.content_identity(), MineruConfig::default().content_identity());
     settings.document_parser = Some(DocumentParser::Docling);
-    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None }).await;
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),vision_key:String::new(), jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None }).await;
     let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
     assert_eq!(saved.document_parser, Some(DocumentParser::Docling));
     assert!(saved.mineru.has_key && !saved.mineru.enabled);
     // An older client omits the preference; saving a key must not change the selected parser.
     settings.document_parser = None;
-    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:"302-test-secret".into(),mcp_credentials:None }).await;
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),vision_key:String::new(), jev_key:String::new(),mineru_key:"302-test-secret".into(),mcp_credentials:None }).await;
     let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
     assert_eq!(saved.document_parser, Some(DocumentParser::Docling));
     assert!(saved.mineru.has_key && !saved.mineru.enabled);
     settings.document_parser = Some(DocumentParser::Mineru);
-    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None }).await;
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),vision_key:String::new(), jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None }).await;
     let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
     assert!(saved.mineru.has_key && saved.mineru.enabled);
     settings.mineru.base_url.clear();
     settings.mineru.provider=MineruProvider::Official;
-    let result=client.call(Operation::SaveSettings {settings:settings.clone(),answer_key:String::new(),jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None},Duration::from_secs(5)).await;
+    let result=client.call(Operation::SaveSettings {settings:settings.clone(),answer_key:String::new(),vision_key:String::new(), jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None},Duration::from_secs(5)).await;
     assert!(result.is_ok());
     let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
     assert_eq!(saved.document_parser, Some(DocumentParser::Mineru));
     assert!(!saved.mineru.enabled);
-    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:"official-test-secret".into(),mcp_credentials:None }).await;
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),vision_key:String::new(), jev_key:String::new(),mineru_key:"official-test-secret".into(),mcp_credentials:None }).await;
     let data=dir.path().join("data");
     assert_eq!(crate::mineru::key(&data,&MineruConfig::default()).unwrap(),"302-test-secret");
     assert_eq!(crate::mineru::key(&data,&settings.mineru).unwrap(),"official-test-secret");
@@ -1811,7 +1811,7 @@ async fn local_ocr_preference_round_trips_and_old_clients_keep_it() {
         Operation::SaveSettings {
             settings: settings.clone(),
             answer_key: String::new(),
-            jev_key: String::new(),
+            vision_key:String::new(), jev_key: String::new(),
             mineru_key: String::new(),
             mcp_credentials: None,
         },
@@ -1829,7 +1829,7 @@ async fn local_ocr_preference_round_trips_and_old_clients_keep_it() {
         Operation::SaveSettings {
             settings: settings.clone(),
             answer_key: String::new(),
-            jev_key: String::new(),
+            vision_key:String::new(), jev_key: String::new(),
             mineru_key: String::new(),
             mcp_credentials: None,
         },
@@ -1878,7 +1878,7 @@ async fn proxy_password_is_stored_with_the_model_keys_and_never_returned() {
     let (dir, client, server) = start().await;
     let data = dir.path().join("data");
     let save = |settings: Settings| client.call(Operation::SaveSettings {
-        settings, answer_key: String::new(), jev_key: String::new(), mineru_key: String::new(), mcp_credentials: None,
+        settings, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(), mineru_key: String::new(), mcp_credentials: None,
     }, Duration::from_secs(5));
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     assert_eq!(settings.model_proxy, ModelProxy::default());
@@ -2151,7 +2151,7 @@ async fn web_clients_cannot_configure_or_test_local_mineru_commands() {
             Operation::SaveSettings {
                 settings: settings.clone(),
                 answer_key: String::new(),
-                jev_key: String::new(),
+                vision_key:String::new(), jev_key: String::new(),
                 mineru_key: String::new(),
                 mcp_credentials: None,
             },
@@ -2251,7 +2251,7 @@ async fn web_clients_neither_read_nor_change_model_headers() {
             Operation::SaveSettings {
                 settings: edit,
                 answer_key: String::new(),
-                jev_key: String::new(),
+                vision_key:String::new(), jev_key: String::new(),
                 mineru_key: String::new(),
                 mcp_credentials: None,
             },

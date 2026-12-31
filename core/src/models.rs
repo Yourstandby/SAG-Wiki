@@ -49,7 +49,9 @@ fn write_credentials(
     Ok(())
 }
 pub fn secret(dir: &std::path::Path, kind: &str) -> Result<String> {
-    credentials(dir)?.remove(kind).context(if kind == "jev" {
+    credentials(dir)?.remove(kind).context(if kind == "vision" {
+        "请在设置中填写视觉模型 API 密钥"
+    } else if kind == "jev" {
         "请在设置中填写 Jev API 密钥"
     } else {
         "请在设置中填写问答模型 API 密钥"
@@ -93,7 +95,7 @@ pub fn save_secret(dir: &std::path::Path, kind: &str, key: &str) -> Result<()> {
     if key.trim().is_empty() {
         return Ok(());
     }
-    if !matches!(kind, "answer" | "jev" | "mineru:302" | "mineru:official") {
+    if !matches!(kind, "answer" | "jev" | "vision" | "mineru:302" | "mineru:official") {
         bail!("模型类型不正确")
     }
     let _guard = CREDENTIALS_WRITE.lock().unwrap();
@@ -132,7 +134,7 @@ pub(crate) fn save_online_secret(dir: &std::path::Path, id: &str, secret: Option
     write_credentials(dir, &values)
 }
 pub fn clear_secret(dir: &std::path::Path, kind: &str) -> Result<()> {
-    if !matches!(kind, "answer" | "jev" | "mineru:302" | "mineru:official") {
+    if !matches!(kind, "answer" | "jev" | "vision" | "mineru:302" | "mineru:official") {
         bail!("模型类型不正确")
     }
     let _guard = CREDENTIALS_WRITE.lock().unwrap();

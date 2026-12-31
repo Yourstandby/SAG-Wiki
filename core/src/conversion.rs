@@ -437,7 +437,7 @@ fn convert_mode(
     }
     if vision::selected(source, settings) {
         let report = std::cell::RefCell::new(report);
-        let engine = &settings.document_parser_model;
+        let engine = if settings.document_parser_model.is_empty() { &settings.vision.model } else { &settings.document_parser_model };
         return run_engines(&[engine], &cancel, |_| {
             vision::convert(source, output, docling.data_directory(), settings, &cancel, |progress| {
                 let representative = progress.active.first().map(|page| sag_protocol::ConversionSegment {

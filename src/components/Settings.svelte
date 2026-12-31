@@ -68,9 +68,10 @@
  let confirmRemoveRoots=false,removingRoots=false,removeRootsError='';
  async function removeRoots(){removingRoots=true;removeRootsError='';try{await api('remove_all_roots');onFoldersRemoved?.();confirmRemoveRoots=false;status=$t("所有文件夹及索引已移除，本地文件已保留。")}catch(e){removeRootsError=$t(String(e))}finally{removingRoots=false}}
  async function clearConversations(){clearing=true;clearError='';try{await api('clear_conversations');onConversationsCleared?.();confirmClear=false;status=$t("所有对话和日志已永久清空")}catch(e){clearError=$t(String(e))}finally{clearing=false}}
- export let initial='general';export let onClose:()=>void;export let onSave:(settings:Settings,answer:string,jev:string,credentials?:Record<string,McpCredentials>,mineruKey?:string)=>Promise<void>;
- let settings={...structuredClone(value),model_proxy:normalizeModelProxy(value.model_proxy),photo_vision:value.photo_vision??false,show_index_details:value.show_index_details??false,show_answer_sources:value.show_answer_sources??true,show_cost_estimates:value.show_cost_estimates??false,runtime:{office_text_only:false,...structuredClone(value.runtime??{})},notes:{excerpt_folder:value.notes?.excerpt_folder??'',folder:(value.notes?.folder??'') as string|null,ask_location:value.notes?.ask_location??false},updates:structuredClone(value.updates??defaultUpdateSettings),convert_other_formats:value.convert_other_formats??false,search_summary_enabled:value.search_summary_enabled??true,search_summary_model:value.search_summary_model??'',search_summary_sources:value.search_summary_sources??10,language:resolveLanguage(value.language),max_tool_calls:value.max_tool_calls??20,index_workers:value.index_workers??8,conversion_workers:value.conversion_workers??defaultConversionWorkers,file_types:{markdown:true,text:true,code:false,config:false,...value.file_types},model_profiles:structuredClone(value.model_profiles??{}),mcp_servers:structuredClone(value.mcp_servers??[])},profileModel=value.answer.model,mcpDrafts:Record<string,string>={},page=initial==='jev'?'models':initial,answerKey='',jevKey='',mineruKey='',models=settings.answer.models.join('\n'),error='',status='',busy=false,showAnswer=false,showJev=false,mcpTesting='',mcpErrors:Record<string,string>={};
- let headersDraft:{answer:string;jev:string}={answer:formatModelHeaders(settings.answer.headers),jev:formatModelHeaders(settings.jev.headers)};
+ export let initial='general';export let onClose:()=>void;export let onSave:(settings:Settings,answer:string,jev:string,credentials?:Record<string,McpCredentials>,mineruKey?:string,visionKey?:string)=>Promise<void>;
+ let settings={...structuredClone(value),vision:structuredClone(value.vision??{url:'',model:'',models:[],has_key:false}),model_proxy:normalizeModelProxy(value.model_proxy),photo_vision:value.photo_vision??false,show_index_details:value.show_index_details??false,show_answer_sources:value.show_answer_sources??true,show_cost_estimates:value.show_cost_estimates??false,runtime:{office_text_only:false,...structuredClone(value.runtime??{})},notes:{excerpt_folder:value.notes?.excerpt_folder??'',folder:(value.notes?.folder??'') as string|null,ask_location:value.notes?.ask_location??false},updates:structuredClone(value.updates??defaultUpdateSettings),convert_other_formats:value.convert_other_formats??false,search_summary_enabled:value.search_summary_enabled??true,search_summary_model:value.search_summary_model??'',search_summary_sources:value.search_summary_sources??10,language:resolveLanguage(value.language),max_tool_calls:value.max_tool_calls??20,index_workers:value.index_workers??8,conversion_workers:value.conversion_workers??defaultConversionWorkers,file_types:{markdown:true,text:true,code:false,config:false,...value.file_types},model_profiles:structuredClone(value.model_profiles??{}),mcp_servers:structuredClone(value.mcp_servers??[])},profileModel=value.answer.model,mcpDrafts:Record<string,string>={},page=initial==='jev'?'models':initial,answerKey='',jevKey='',visionKey='',mineruKey='',models=settings.answer.models.join('\n'),error='',status='',busy=false,showAnswer=false,showJev=false,mcpTesting='',mcpErrors:Record<string,string>={};
+ let headersDraft:{answer:string;jev:string;vision:string}={answer:formatModelHeaders(settings.answer.headers),jev:formatModelHeaders(settings.jev.headers),vision:formatModelHeaders(settings.vision?.headers)};
+ let showVision=false;
  function applyHeadersDraft(kind:ModelKind){const text=headersDraft[kind];if(!text.trim()&&!settings[kind].headers)return;settings[kind].headers=parseModelHeaders(text,$t);}
  let cliAccess:CliAccess|undefined=undefined,cliBusy=false,apiBusy=false;
  let dataDirectoryBusy=false,backupBusy=false;
@@ -88,6 +89,7 @@
   image:value.document_parser_image_prompt?.trim()||visionPromptFields[1].defaultPrompt,
  };
  $:documentParser=settings.document_parser??(value.mineru?.enabled?'mineru':'docling');
+ $:visionDialogDedicated=documentParser==='vision'&&!!settings.vision.model;
  $:localOcrSupported=!web&&typeof navigator!=='undefined'&&/Windows/i.test(navigator.userAgent);
  $:localOcrEnabled=(settings.local_ocr??'auto')!=='off';
  $:remoteParsing=documentParser==='mineru'&&!!(settings.mineru?.has_key||mineruKey.trim());
@@ -104,15 +106,16 @@
  $: answerModels=[...new Set(models.split('\n').map(model=>model.trim()).filter(Boolean))];
  $: if(settings.document_parser_model&&!answerModels.includes(settings.document_parser_model))settings.document_parser_model=answerModels[0]||'';
  $: if(settings.photo_vision&&documentParser!=='vision'&&!settings.document_parser_model&&answerModels[0])settings.document_parser_model=answerModels[0];
- $: parserItems=[{value:'docling',label:'Docling'},{value:'mineru',label:'MinerU'},...answerModels.map(model=>({value:`model:${model}`,label:model}))];
+ $: parserItems=[{value:'docling',label:'Docling'},{value:'mineru',label:'MinerU'},{value:'vision',label:$t('视觉模型')},...answerModels.map(model=>({value:`model:${model}`,label:model}))];
  function selectParser(next:string){
   if(next==='docling'||next==='mineru'){settings.document_parser=next;if(!settings.photo_vision)settings.document_parser_model='';}
+  else if(next==='vision'){settings.document_parser='vision';settings.document_parser_model='';}
   else if(next.startsWith('model:')){settings.document_parser='vision';settings.document_parser_model=next.slice('model:'.length);}
  }
  function selectPhotoModel(model:string){settings.document_parser_model=model;}
  async function testVision(){
   busy=true;error='';status=$t('正在测试连接…');
-  try{checkProviderKey('answer');applyHeadersDraft('answer');status=await api<string>('test_model',{kind:'vision',config:{...settings.answer,model:settings.document_parser_model,reasoning_effort:undefined},key:answerKey,modelProxy:structuredClone(settings.model_proxy)});}
+  try{const kind:ModelKind=settings.vision.model?'vision':'answer';checkProviderKey(kind);applyHeadersDraft(kind);status=await api<string>('test_model',{kind:'vision',config:{...settings[kind],model:kind==='vision'?settings.vision.model:settings.document_parser_model,reasoning_effort:undefined},key:kind==='vision'?visionKey:answerKey,modelProxy:structuredClone(settings.model_proxy)});}
   catch(reason){error=$t(String(reason));status='';}finally{busy=false;}
  }
  function closeVisionConfig(){
@@ -139,21 +142,23 @@
  let cliConnection='',cliConnectionOpen=false,cliConnectionSuccessUntil=0;
  async function openAboutLink(event:MouseEvent,target:'project'|'company'|'302-api-keys'|'zleap-console'){event.preventDefault();error='';try{await api('open_about_link',{target})}catch(e){error=String(e)}}
  let languageSaved=false;
- let providerChoice={answer:providerFor('answer',value.answer.url),jev:value.jev.use_full_url?'custom':providerFor('jev',value.jev.url)};
+ let providerChoice={answer:providerFor('answer',value.answer.url),jev:value.jev.use_full_url?'custom':providerFor('jev',value.jev.url),vision:providerFor('vision',settings.vision.url)};
  let autoFilledKey:ModelKind|null=null;
- $: savedKeys={answer:settings.answer.has_key&&sameProviderOrigin(value.answer.url,settings.answer.url),jev:settings.jev.auth_mode!=='none'&&value.jev.auth_mode!=='none'&&settings.jev.has_key&&sameProviderOrigin(value.jev.url,settings.jev.url)};
- function checkProviderKey(kind:ModelKind){if(kind==='jev'&&settings.jev.auth_mode==='none')return;if(settings[kind].has_key&&!savedKeys[kind]&&!(kind==='answer'?answerKey:jevKey).trim())throw new Error($t('切换供应商后，请填写对应的 API 密钥。'))}
+ $: savedKeys={answer:settings.answer.has_key&&sameProviderOrigin(value.answer.url,settings.answer.url),jev:settings.jev.auth_mode!=='none'&&value.jev.auth_mode!=='none'&&settings.jev.has_key&&sameProviderOrigin(value.jev.url,settings.jev.url),vision:!!value.vision&&!!settings.vision.has_key&&sameProviderOrigin(value.vision.url,settings.vision.url)};
+ function keyDraft(kind:ModelKind){return kind==='answer'?answerKey:kind==='jev'?jevKey:visionKey}
+ function checkProviderKey(kind:ModelKind){if(kind==='jev'&&settings.jev.auth_mode==='none')return;if(kind==='vision'&&!settings.vision.has_key)return;if(settings[kind].has_key&&!savedKeys[kind]&&!keyDraft(kind).trim())throw new Error($t('切换供应商后，请填写对应的 API 密钥。'))}
  function changeJevAuth(mode:string){settings.jev.auth_mode=mode as 'bearer'|'none';jevKey='';autoFilledKey=null;status='';error='';}
  function changeKey(kind:ModelKind,key:string){
-  if(kind==='answer')answerKey=key;else jevKey=key;
+  if(kind==='answer')answerKey=key;else if(kind==='jev')jevKey=key;else visionKey=key;
   if(autoFilledKey===kind)autoFilledKey=null;
+  if(kind==='vision')return;
   const other=kind==='answer'?'jev':'answer',otherKey=other==='answer'?answerKey:jevKey;
   if(settings.jev.auth_mode!=='none'&&providerChoice.answer==='302'&&providerChoice.jev==='302'&&(autoFilledKey===other||!otherKey.trim()&&!savedKeys[other])){
    if(other==='answer')answerKey=key;else jevKey=key;
    autoFilledKey=key?other:null;
   }
  }
- function changeAddress(kind:ModelKind,address:string){if(!sameProviderOrigin(settings[kind].url,address)){if(kind==='answer')answerKey='';else jevKey='';autoFilledKey=null;}settings[kind].url=address;if(providerChoice[kind]!=='custom')providerChoice[kind]=providerFor(kind,address);status='';error='';}
+ function changeAddress(kind:ModelKind,address:string){if(!sameProviderOrigin(settings[kind].url,address)){if(kind==='answer')answerKey='';else if(kind==='jev')jevKey='';else visionKey='';autoFilledKey=null;}settings[kind].url=address;if(providerChoice[kind]!=='custom')providerChoice[kind]=providerFor(kind,address);status='';error='';}
  function changeProvider(kind:ModelKind,id:string){
   if(id===providerChoice[kind])return;
   providerChoice[kind]=id;
@@ -163,8 +168,9 @@
    if(id==='openai'&&settings.jev.auth_mode==='none')changeJevAuth('bearer');
   }
   if(id==='custom')return;
-  const saved=!(kind==='jev'&&value.jev.use_full_url)&&providerFor(kind,value[kind].url)===id;
-  changeAddress(kind,saved?value[kind].url:providers[kind].find(provider=>provider.value===id)!.url);
+  const currentValue=value[kind]??settings[kind];
+  const saved=!(kind==='jev'&&value.jev.use_full_url)&&providerFor(kind,currentValue.url)===id;
+  changeAddress(kind,saved?currentValue.url:providers[kind].find(provider=>provider.value===id)!.url);
  }
  $:applyTheme(settings.theme);
  onDestroy(()=>{if(!languageSaved)setLanguage(value.language);applyTheme(value.theme)});
@@ -233,14 +239,14 @@
   settings.document_parser_pdf_prompt=visionPrompts.pdf===visionPromptFields[0].defaultPrompt?'':visionPrompts.pdf;
   settings.document_parser_image_prompt=visionPrompts.image===visionPromptFields[1].defaultPrompt?'':visionPrompts.image;
   if(settings.photo_vision&&!settings.document_parser_model){error=$t('请选择照片解析模型');return;}
-  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,excerpt_folder:settings.notes.excerpt_folder.trim(),folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}if(!web){settings.start_page=start;settings.hidden_tabs=hidden}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay,{start,hidden});onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
+  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');checkProviderKey('vision');applyHeadersDraft('answer');applyHeadersDraft('jev');applyHeadersDraft('vision');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,excerpt_folder:settings.notes.excerpt_folder.trim(),folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}if(!web){settings.start_page=start;settings.hidden_tabs=hidden}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey,visionKey);languageSaved=true;answerKey='';jevKey='';visionKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay,{start,hidden});onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
  }
- async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
- async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);applyHeadersDraft(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
+ async function clearKey(kind:ModelKind){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
+ async function test(kind:ModelKind){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);applyHeadersDraft(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:keyDraft(kind),modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
 </script>
 
 {#snippet modelEndpoint(kind:ModelKind,fieldId:string)}
- <label class="field-label provider-field">{$t('供应商')}<Select label={kind==='answer'?$t('LLM 供应商'):$t('Jev 供应商')} value={providerChoice[kind]} placeholder={kind==='jev'?$t('已保存的接口'):''} items={providers[kind].map(provider=>({value:provider.value,label:$t(provider.label)}))} onValueChange={id=>changeProvider(kind,id)}/></label>
+ <label class="field-label provider-field">{$t('供应商')}<Select label={kind==='answer'?$t('LLM 供应商'):kind==='jev'?$t('Jev 供应商'):$t('视觉模型供应商')} value={providerChoice[kind]} placeholder={kind==='jev'?$t('已保存的接口'):''} items={providers[kind].map(provider=>({value:provider.value,label:$t(provider.label)}))} onValueChange={id=>changeProvider(kind,id)}/></label>
  <div class="field-label">
   <div class="key-field-label">
    <label for={fieldId}>{$t('接口地址')}</label>
@@ -264,6 +270,10 @@
 
 {#snippet answerCredential()}
  <label class="field-label"><span class="key-field-label">{$t('API 密钥')}{#if providerChoice.answer==='302'}<a class="settings-key-link" href="https://302.ai/api-keys/list" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'302-api-keys')}>{$t('获取 API Key')}</a>{/if}</span><div class="key-field"><Input type={showAnswer?'text':'password'} value={answerKey} oninput={event=>changeKey('answer',event.currentTarget.value)} placeholder={savedKeys.answer?$t('已保存在本机；留空保持原密钥'):$t('填写 API 密钥')} autocomplete="off" spellcheck="false"/><Button.Root type="button" onclick={()=>showAnswer=!showAnswer}>{showAnswer?$t('隐藏'):$t('显示')}</Button.Root></div></label>
+{/snippet}
+
+{#snippet visionCredential()}
+ <label class="field-label"><span class="key-field-label">{$t('API 密钥')}</span><div class="key-field"><Input type={showVision?'text':'password'} value={visionKey} oninput={event=>changeKey('vision',event.currentTarget.value)} placeholder={savedKeys.vision?$t('已保存在本机；留空保持原密钥'):$t('填写 API 密钥')} autocomplete="off" spellcheck="false"/><Button.Root type="button" onclick={()=>showVision=!showVision}>{showVision?$t('隐藏'):$t('显示')}</Button.Root></div></label>
 {/snippet}
 
 <Modal label={$t("设置")} class="settings-dialog settings-window" overlayClass="settings-backdrop" onClose={()=>{if(!apiBusy&&!busy&&!dataDirectoryBusy&&!backupBusy)onClose();}}>
@@ -336,7 +346,7 @@
       <div class="setting-row parser-setting">
        <div><strong>{$t('优先解析方式')}</strong>{#if documentParser==='vision'}<p>{$t('将使用所选模型的多模态能力解析 PDF 和图片。')}</p>{:else if documentParser==='mineru'&&!remoteParsing}<p>{$t('未配置密钥，暂用本地解析。')}</p>{/if}</div>
        <div class="parser-actions">
-        <Select label={$t('优先解析方式')} value={documentParser==='vision'?`model:${settings.document_parser_model}`:documentParser} disabled={busy} onValueChange={selectParser} items={parserItems}/>
+        <Select label={$t('优先解析方式')} value={documentParser==='vision'?(settings.vision.model?'vision':settings.document_parser_model?`model:${settings.document_parser_model}`:'vision'):documentParser} disabled={busy} onValueChange={selectParser} items={parserItems}/>
         {#if documentParser==='vision'}<Button.Root type="button" class="outline" disabled={busy} onclick={()=>{showAnswer=false;error='';status='';visionConfigOpen=true}}>{$t('配置模型')}</Button.Root>{:else}
         <Button.Root type="button" class="outline" disabled={busy} onclick={()=>documentParser==='docling'?documentFormats.showDetails(true):mineruConfigOpen=true}>{$t(documentParser==='docling'?'配置 Docling':'配置 MinerU')}</Button.Root>
         {/if}
@@ -398,8 +408,8 @@
     {:else if page==='models'}
      {#if value.credential_error}<p class="form-error">{$t(value.credential_error)}</p>{/if}
      <div class="settings-info-box">{$t("问答模型按需调用 SAG2 检索工具，Jev 判断原文相关性。问答模型需支持工具调用，问题和相关原文会发送至所配置的服务。")}</div>
-     {#each ['answer','jev'] as kind}
-      <header class="settings-group-heading"><h3>{kind==='answer'?$t("问答模型（LLM）"):$t("Jev 模型")}</h3><span>{kind==='answer'?$t("生成回答"):$t("判断相关性")}</span></header>
+     {#each ['answer','jev','vision'] as kind}
+      <header class="settings-group-heading"><h3>{kind==='answer'?$t("问答模型（LLM）"):kind==='jev'?$t("Jev 模型"):$t("视觉模型")}</h3><span>{kind==='answer'?$t("生成回答"):kind==='jev'?$t("判断相关性"):$t("解析 PDF 与图片")}</span></header>
       <section class="settings-group settings-fields model-settings-card" data-model={kind}>
        {@render modelEndpoint(kind as ModelKind,kind+'-endpoint')}
        {#if kind==='answer'}
@@ -408,15 +418,18 @@
          <Textarea id="answer-models" required bind:value={models} rows={3} spellcheck="false"/>
         </div>
         {@render answerCredential()}
-       {:else}
+       {:else if kind==='jev'}
         <label class="field-label">{$t("模型名称")}<Input required bind:value={settings.jev.model} spellcheck="false"/></label>
         <label class="field-label auth-field">{$t("鉴权方式")}<Select label={$t("Jev 鉴权方式")} value={settings.jev.auth_mode??'bearer'} items={[{value:'bearer',label:$t('API Key')},{value:'none',label:$t('无需鉴权')}]} onValueChange={changeJevAuth}/></label>
         {#if settings.jev.auth_mode!=='none'}
         <label class="field-label"><span class="key-field-label">{$t("API 密钥")}{#if providerChoice.jev==='zleap'}<a class="settings-key-link" href="https://platform.zleap.com/console" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'zleap-console')}>{$t("获取 API Key")}</a>{:else if providerChoice.jev==='302'}<a class="settings-key-link" href="https://302.ai/api-keys/list" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'302-api-keys')}>{$t("获取 API Key")}</a>{/if}</span><div class="key-field"><Input data-autofocus={initial==='jev'?true:undefined} type={showJev?'text':'password'} value={jevKey} oninput={event=>changeKey('jev',event.currentTarget.value)} placeholder={savedKeys.jev?$t("已保存在本机；留空保持原密钥"):$t("填写 API 密钥")} autocomplete="off" spellcheck="false"/><Button.Root type="button" onclick={()=>showJev=!showJev}>{showJev?$t("隐藏"):$t("显示")}</Button.Root></div></label>
         {/if}
+       {:else}
+        <label class="field-label">{$t("模型名称")}<Input bind:value={settings.vision.model} spellcheck="false"/></label>
+        {@render visionCredential()}
        {/if}
        {@render customHeaders(kind as ModelKind)}
-       <div class="settings-card-actions">{#if settings[kind as ModelKind].has_key&&savedKeys[kind as ModelKind]}<Button.Root type="button" class="settings-text-button" onclick={()=>clearKey(kind as 'answer'|'jev')}>{$t("移除保存的密钥")}</Button.Root>{/if}<Button.Root type="button" class="outline settings-model-test" disabled={busy} onclick={()=>test(kind as 'answer'|'jev')}>{$t("测试连接")}</Button.Root></div>
+       <div class="settings-card-actions">{#if settings[kind as ModelKind].has_key&&savedKeys[kind as ModelKind]}<Button.Root type="button" class="settings-text-button" onclick={()=>clearKey(kind as ModelKind)}>{$t("移除保存的密钥")}</Button.Root>{/if}<Button.Root type="button" class="outline settings-model-test" disabled={busy} onclick={()=>test(kind as ModelKind)}>{$t("测试连接")}</Button.Root></div>
       </section>
      {/each}
      <RuntimeSettings group="models" bind:value={settings.runtime}/>
@@ -535,11 +548,13 @@
 
 {#if visionConfigOpen}
  <Modal label={$t('配置模型')} class="vision-config-dialog" onClose={closeVisionConfig}>
-  <div class="dialog-head"><h2>{settings.document_parser_model}</h2></div>
+  <div class="dialog-head"><h2>{visionDialogDedicated?$t('视觉模型'):settings.document_parser_model}</h2></div>
   <form on:submit|preventDefault={closeVisionConfig}>
    <div class="dialog-body">
+    {#if !visionDialogDedicated}
     {@render modelEndpoint('answer','vision-endpoint')}
     {@render answerCredential()}
+    {/if}
     {#each visionPromptFields as {kind,label,defaultPrompt}}
      <div class="field-label">
       <div class="key-field-label">

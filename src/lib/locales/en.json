@@ -3197,5 +3197,8 @@
   "添加关联": "Add relation",
   "文献阅读器": "Reader",
   "第 {value0} / {value1} 页": "Page {value0} / {value1}",
-  "标注选中": "Annotate selection"
+  "标注选中": "Annotate selection",
+  "视觉模型": "Vision model",
+  "视觉模型供应商": "Vision model provider",
+  "解析 PDF 与图片": "Parse PDFs and images"
 }

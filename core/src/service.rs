@@ -597,6 +597,8 @@ fn draft_model_headers(
     if web {
         config.headers = if kind == "jev" {
             settings.jev.headers.clone()
+        } else if kind == "vision" {
+            settings.vision.headers.clone()
         } else {
             settings.answer.headers.clone()
         };
@@ -610,6 +612,7 @@ fn draft_model_headers(
 fn hide_model_headers(settings: &mut Settings) {
     settings.answer.headers = None;
     settings.jev.headers = None;
+    settings.vision.headers = None;
 }
 fn get_settings_for(state: &Arc<Service>, owner: &str) -> CommandResult<Settings> {
     let mut settings = get_settings(state)?;
@@ -619,7 +622,7 @@ fn get_settings_for(state: &Arc<Service>, owner: &str) -> CommandResult<Settings
 fn get_settings(state: &Arc<Service>) -> CommandResult<Settings> {
     let mut s = state.store.settings().map_err(error)?;
     let mut errors = vec![];
-    for (kind, config) in [("answer", &mut s.answer), ("jev", &mut s.jev)] {
+    for (kind, config) in [("answer", &mut s.answer), ("jev", &mut s.jev), ("vision", &mut s.vision)] {
         match models::has_secret(&state.data_dir, kind) {
             Ok(present) => config.has_key = present,
             Err(e) => {
@@ -647,6 +650,7 @@ fn save_settings(
     mut settings: Settings,
     answer_key: String,
     jev_key: String,
+    vision_key: String,
     mineru_key: String,
     mut mcp_credentials: Option<std::collections::BTreeMap<String, McpCredentials>>,
     state: &Arc<Service>,
@@ -673,6 +677,7 @@ fn save_settings(
         settings.mcp_servers = old.mcp_servers.clone();
         settings.answer.headers = old.answer.headers.clone();
         settings.jev.headers = old.jev.headers.clone();
+        settings.vision.headers = old.vision.headers.clone();
         mcp_credentials = None;
         // A browser may omit a model profile, but cannot remove its host tool bindings.
         for (model, profile) in &old.model_profiles {
@@ -721,6 +726,7 @@ fn save_settings(
     for (kind, previous, next, key) in [
         ("answer", &old.answer, &settings.answer, &answer_key),
         ("jev", &old.jev, &settings.jev, &jev_key),
+        ("vision", &old.vision, &settings.vision, &vision_key),
     ] {
         if kind == "jev" && next.auth_mode == ModelAuthMode::None { continue; }
         models::check_key_provider(
@@ -747,6 +753,7 @@ fn save_settings(
     state.store.save_settings(&settings).map_err(error)?;
     crate::mineru::save_key(&state.data_dir, &settings.mineru, &mineru_key).map_err(error)?;
     models::save_secret(&state.data_dir, "answer", &answer_key).map_err(error)?;
+    models::save_secret(&state.data_dir, "vision", &vision_key).map_err(error)?;
     if settings.jev.auth_mode == ModelAuthMode::Bearer {
         models::save_secret(&state.data_dir, "jev", &jev_key).map_err(error)?;
     }
@@ -878,7 +885,7 @@ fn model_request_key(
     key: String,
     state: &Service,
 ) -> CommandResult<String> {
-    if kind != "answer" && kind != "jev" {
+    if kind != "answer" && kind != "jev" && kind != "vision" {
         return Err("模型类型不正确".into());
     }
     if kind == "answer" && config.auth_mode != ModelAuthMode::Bearer {
@@ -888,18 +895,16 @@ fn model_request_key(
         Ok(String::new())
     } else if key.trim().is_empty() {
         let saved = state.store.settings().map_err(error)?;
-        let previous = if kind == "answer" {
-            &saved.answer
-        } else {
-            &saved.jev
+        let saved_secret = models::has_secret(&state.data_dir, kind).map_err(error)?;
+        if kind == "vision" && !saved_secret {
+            return Ok(String::new());
+        }
+        let previous = match kind {
+            "answer" => &saved.answer,
+            "vision" => &saved.vision,
+            _ => &saved.jev,
         };
-        models::check_key_provider(
-            previous,
-            config,
-            &key,
-            models::has_secret(&state.data_dir, kind).map_err(error)?,
-        )
-        .map_err(error)?;
+        models::check_key_provider(previous, config, &key, saved_secret).map_err(error)?;
         models::secret(&state.data_dir, kind).map_err(error)
     } else {
         Ok(key)
@@ -914,7 +919,8 @@ async fn test_model(
 ) -> CommandResult<String> {
     if kind == "vision" {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let key = model_request_key("answer", &config, key, state)?;
+        let secret_kind = if key.trim().is_empty() && !models::has_secret(&state.data_dir, "vision").map_err(error)? { "answer" } else { "vision" };
+        let key = model_request_key(secret_kind, &config, key, state)?;
         let settings = state.store.settings().map_err(error)?;
         let image = format!("data:image/png;base64,{}", STANDARD.encode(include_bytes!("../assets/image-probe.png")));
         let text = models::recognize_image(
@@ -2333,12 +2339,13 @@ impl Service {
                 settings,
                 answer_key,
                 jev_key,
+                vision_key,
                 mineru_key,
                 mcp_credentials,
             } => {
                 let state = self.clone();
                 let app = app.clone();
-                tokio::task::spawn_blocking(move || save_settings(settings, answer_key, jev_key, mineru_key, mcp_credentials, &state, &app)).await.map_err(error)??;
+                tokio::task::spawn_blocking(move || save_settings(settings, answer_key, jev_key, vision_key, mineru_key, mcp_credentials, &state, &app)).await.map_err(error)??;
                 Out::Unit
             }
             Op::ClearModelKey { kind } => {

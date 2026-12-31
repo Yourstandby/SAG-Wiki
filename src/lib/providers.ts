@@ -1,8 +1,16 @@
-export type ModelKind = 'answer' | 'jev';
+export type ModelKind = 'answer' | 'jev' | 'vision';
 type Provider = {value: string; label: string; url: string};
 
 export const providers: Record<ModelKind, Provider[]> = {
  answer: [
+  {value:'openai',label:'OpenAI',url:'https://api.openai.com/v1'},
+  {value:'deepseek',label:'DeepSeek',url:'https://api.deepseek.com'},
+  {value:'glm',label:'GLM',url:'https://open.bigmodel.cn/api/paas/v4'},
+  {value:'openrouter',label:'OpenRouter',url:'https://openrouter.ai/api/v1'},
+  {value:'302',label:'302.AI',url:'https://api.302ai.cn/v1'},
+  {value:'custom',label:'自定义',url:''},
+ ],
+ vision: [
   {value:'openai',label:'OpenAI',url:'https://api.openai.com/v1'},
   {value:'deepseek',label:'DeepSeek',url:'https://api.deepseek.com'},
   {value:'glm',label:'GLM',url:'https://open.bigmodel.cn/api/paas/v4'},

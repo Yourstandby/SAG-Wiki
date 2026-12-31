@@ -881,10 +881,13 @@ impl Store {
         }
         anyhow::ensure!(s.search_summary_sources > 0, "自动问答参考数量必须大于 0");
         anyhow::ensure!(s.search_summary_model.is_empty() || s.answer.models.contains(&s.search_summary_model), "总结模型必须从可选问答模型中选择");
+        let vision_ready = !s.vision.model.trim().is_empty();
         anyhow::ensure!(s.document_parser != Some(DocumentParser::Vision)
-            || (!s.document_parser_model.is_empty() && s.answer.models.contains(&s.document_parser_model)), "解析模型必须从可选问答模型中选择");
+            || vision_ready
+            || (!s.document_parser_model.is_empty() && s.answer.models.contains(&s.document_parser_model)), "请配置视觉模型，或选择可选问答模型用于解析");
         anyhow::ensure!(!s.photo_vision
-            || (!s.document_parser_model.is_empty() && s.answer.models.contains(&s.document_parser_model)), "照片解析模型必须从可选问答模型中选择");
+            || vision_ready
+            || (!s.document_parser_model.is_empty() && s.answer.models.contains(&s.document_parser_model)), "请配置视觉模型，或选择可选问答模型用于照片解析");
         if !sag_protocol::locales::supports_interface_language(&s.language) {
             bail!("不支持的界面语言")
         }

@@ -5,7 +5,7 @@ use image::GenericImageView;
 use sag_protocol::{
     photo,
     runtime::{RuntimeSettings, MAX_VISION_PDF_PAGE_CONCURRENCY},
-    types::{DocumentParser, Settings},
+    types::{DocumentParser, ModelConfig, Settings},
     ActiveSegment, SegmentProgress, SegmentProgressUnit,
 };
 use sha2::{Digest, Sha256};
@@ -125,11 +125,23 @@ fn recognition_prompt(pdf: bool, settings: &Settings) -> (&str, &'static str) {
     }
 }
 
+/// A configured dedicated vision model wins over the legacy answer-model
+/// route (document_parser_model + settings.answer).
+fn model_target(settings: &Settings) -> (&ModelConfig, String, &'static str) {
+    let dedicated = settings.vision.model.trim();
+    if !dedicated.is_empty() {
+        (&settings.vision, dedicated.to_owned(), "vision")
+    } else {
+        (&settings.answer, settings.document_parser_model.clone(), "answer")
+    }
+}
+
 pub(super) fn identity(source: &Path, settings: &Settings) -> String {
     let mut hash = Sha256::new();
-    hash.update(settings.answer.url.trim());
+    let (config, model, _) = model_target(settings);
+    hash.update(config.url.trim());
     hash.update([0]);
-    hash.update(&settings.document_parser_model);
+    hash.update(model.as_bytes());
     let pdf = format(source).is_some_and(Kind::is_pdf);
     let (prompt, default) = recognition_prompt(pdf, settings);
     if prompt != default {
@@ -551,14 +563,22 @@ pub(super) fn convert(
     progress: impl FnMut(SegmentProgress),
 ) -> Result<()> {
     ensure!(!cancelled(), "{STOPPED}");
-    let mut config = settings.answer.clone();
-    config.model = settings.document_parser_model.clone();
+    let (source_config, model, secret_kind) = model_target(settings);
+    let mut config = source_config.clone();
+    config.model = model;
     config.reasoning_effort = None;
-    ensure!(
-        settings.answer.models.contains(&config.model),
-        "解析模型必须从可选问答模型中选择"
-    );
-    let key = crate::models::secret(data, "answer")?;
+    ensure!(!config.model.is_empty(), "请先在模型设置中配置视觉模型");
+    if secret_kind == "answer" {
+        ensure!(
+            settings.answer.models.contains(&config.model),
+            "解析模型必须从可选问答模型中选择"
+        );
+    }
+    let key = if secret_kind == "vision" {
+        crate::models::secret(data, secret_kind).unwrap_or_default()
+    } else {
+        crate::models::secret(data, secret_kind)?
+    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -1048,5 +1068,27 @@ mod tests {
         assert_eq!(mime, "image/png");
         assert_eq!(width.max(height), 1600);
         assert!(bytes.len() < 8 * 1024 * 1024);
+    }
+
+    #[test]
+    fn dedicated_vision_model_takes_precedence() {
+        let mut settings = Settings::default();
+        settings.answer.models = vec!["demo".into()];
+        settings.document_parser_model = "demo".into();
+        let (_, model, kind) = model_target(&settings);
+        assert_eq!(kind, "answer");
+        assert_eq!(model, "demo");
+        settings.vision.model = "ocr-1".into();
+        let (config, model, kind) = model_target(&settings);
+        assert_eq!(kind, "vision");
+        assert_eq!(model, "ocr-1");
+        assert!(std::ptr::eq(config, &settings.vision));
+    }
+
+    #[test]
+    fn vision_settings_roundtrip_without_vision_field() {
+        let settings: Settings = serde_json::from_str(r#"{"answer":{"url":"https://a/v1","model":"m","models":["m"]}}"#).unwrap();
+        assert_eq!(settings.vision.model, "");
+        assert_eq!(settings.vision.url, "");
     }
 }

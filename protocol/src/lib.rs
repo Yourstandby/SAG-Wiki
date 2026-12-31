@@ -467,6 +467,8 @@ pub enum Operation {
         answer_key: String,
         jev_key: String,
         #[serde(default)]
+        vision_key: String,
+        #[serde(default)]
         mineru_key: String,
         mcp_credentials: Option<BTreeMap<String, McpCredentials>>,
     },

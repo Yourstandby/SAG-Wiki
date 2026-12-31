@@ -3197,5 +3197,8 @@
   "添加关联": "Añadir relación",
   "文献阅读器": "Lector de documentos",
   "第 {value0} / {value1} 页": "Página {value0} / {value1}",
-  "标注选中": "Anotar selección"
+  "标注选中": "Anotar selección",
+  "视觉模型": "Modelo de visión",
+  "视觉模型供应商": "Proveedor del modelo de visión",
+  "解析 PDF 与图片": "Analizar PDF e imágenes"
 }

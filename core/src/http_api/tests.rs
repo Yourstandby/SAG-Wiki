@@ -1232,7 +1232,7 @@ async fn assert_web_mcp_access(anonymous: bool) {
     visible.mcp_servers = vec![server.clone()];
     visible.mcp_servers[0].require_confirmation = false;
     let save = post(tab, Operation::SaveSettings {
-        settings: visible, answer_key: String::new(), jev_key: String::new(),
+        settings: visible, answer_key: String::new(), vision_key:String::new(), jev_key: String::new(),
         mineru_key: String::new(), mcp_credentials: None,
     }).send().await.unwrap();
     assert_eq!(save.status(), if anonymous { 403 } else { 200 });

@@ -1679,10 +1679,10 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  async function chooseHistory(c:Conversation){if(conversation?.id===c.id||askBusy||cancellingAsk)return;nextDocumentReadRequest();editingMessage=null;await stop('ask');chatScrollKey++;view='ask';conversation=c;helpMode=isAssistantConversation(c);pending=null;inlineFigureViewer=null;references=[];ask='';resetDraftPhotos();mention=false;source=null;error='';}
  function setReasoning(value:ReasoningEffort|null){if(!settings)return;const model=settings.answer.model;const profile=settings.model_profiles?.[model]??{system_prompt:'',sag2_enabled:true,mcp_servers:[],mcp_tools:{}};settings={...settings,model_profiles:{...settings.model_profiles,[model]:{...profile,reasoning_effort:value}}};}
  async function saveReasoning(){if(!canManage||!settings)return;try{await api('save_settings',{settings,answerKey:'',jevKey:'',mcpCredentials:{}})}catch(e){notify($t('思考强度保存失败：{value0}',{value0:$t(String(e))}))}}
- async function saveSettings(value:Settings,a:string,j:string,credentials:Record<string,McpCredentials>={},mineruKey=''){
+ async function saveSettings(value:Settings,a:string,j:string,credentials:Record<string,McpCredentials>={},mineruKey='',visionKey=''){
   const moving=!web&&JSON.stringify(value.conversion_storage??{mode:'library'})!==JSON.stringify(settings?.conversion_storage??{mode:'library'});
   if(moving&&dirty&&draft?.source_path&&!await save())throw new Error($t('请先保存当前转换文档'));
-  await api('save_settings',{settings:value,answerKey:a,jevKey:j,mcpCredentials:credentials,mineruKey});
+  await api('save_settings',{settings:value,answerKey:a,jevKey:j,visionKey,mcpCredentials:credentials,mineruKey});
   settings=await api<Settings>('get_settings');setLanguage(settings.language);
   if(settings.search_summary_enabled===false)await stopSummary();cache={};await refresh();
   if(moving){

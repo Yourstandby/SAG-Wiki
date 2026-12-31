@@ -41,7 +41,7 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
         Operation::SaveSettings {
             settings,
             answer_key: String::new(),
-            jev_key: String::new(),
+            vision_key:String::new(), jev_key: String::new(),
             mineru_key: String::new(),
             mcp_credentials: None,
         },
