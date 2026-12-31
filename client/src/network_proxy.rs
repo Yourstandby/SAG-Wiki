@@ -213,7 +213,7 @@ pub fn saved_proxy(data_dir: &Path) -> Result<ModelProxy> {
     let preferences: Option<String> = connection
         .query_row("SELECT value FROM preferences WHERE id=1", [], |row| row.get(0))
         .optional().context("无法读取代理设置")?;
-    let mut proxy = match preferences {
+    let proxy = match preferences {
         Some(value) => serde_json::from_str::<Preferences>(&value)?.model_proxy,
         None => ModelProxy::default(),
     };

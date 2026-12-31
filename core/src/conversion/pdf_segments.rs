@@ -463,7 +463,7 @@ fn schedule_with_session<S>(
         // Count exactly the bytes merge will write. Signal the terminal limit
         // before this worker asks for its next (potentially billable) part.
         if output_bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |total| {
                 total.checked_add(size).filter(|sum| *sum <= doc.limit)
             })
             .is_err()
